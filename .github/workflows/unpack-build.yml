@@ -1,0 +1,52 @@
+name: Unpack zip and build
+# Upload a zip to /drop and push. This unpacks it into the repo root, runs tests and
+# the build, commits the result to the same branch and removes the zip.
+# Cloudflare git connect then sees the new commit and deploys it (no Cloudflare secrets needed).
+on:
+  push:
+    paths: ['**/*.zip']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: unpack-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  unpack-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip(s) from /drop
+        run: |
+          # Finds zips in drop/ or anywhere up to two folders deep (e.g. uploaded to the repo root).
+          mapfile -t zips < <(find . -maxdepth 2 -name '*.zip' -not -path './.git/*' -not -path './node_modules/*')
+          if [ ${#zips[@]} -eq 0 ]; then
+            [ -f package.json ] || { echo "::error::No zip found and no package.json in the repo. Upload orbit-daily.zip (e.g. into drop/) and push."; exit 1; }
+            echo "No zip found; project already unpacked."; exit 0
+          fi
+          for z in "${zips[@]}"; do
+            rm -rf /tmp/unpacked && mkdir /tmp/unpacked
+            unzip -q -o "$z" -d /tmp/unpacked
+            root=$(find /tmp/unpacked -maxdepth 3 -name wrangler.jsonc -printf '%h\n' | head -1)
+            [ -n "$root" ] || { echo "::error::$z has no wrangler.jsonc"; exit 1; }
+            # .github is excluded: the default token cannot modify workflow files.
+            tar -C "$root" --exclude=.github --exclude=drop --exclude=node_modules -cf - . | tar -xf -
+            git rm -q "$z"
+          done
+      - name: Check project is present
+        run: test -f package.json || { echo "::error::package.json missing after unpack"; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - name: Commit unpacked project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && { echo "Nothing to commit"; exit 0; }
+          git commit -m "Unpack and build release zip"
+          git push
+          
