@@ -1,0 +1,14 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { countryAt, clearCountryAt } from '../worker/geo.js';
+import { evaluate, puzzleNumber, publicView, shareCode, SHARE_RE } from '../worker/game.js';
+import { parseDestination } from '../worker/ports.js';
+import { FALLBACK } from '../worker/fixtures.js';
+test('country lookup', () => { assert.equal(countryAt(48.85, 2.35), 'FR'); assert.equal(countryAt(40, -100), 'US'); assert.equal(countryAt(0, -30), null); assert.equal(clearCountryAt(-25, 135), 'AU'); });
+test('fixtures are self-consistent', () => { for (const set of FALLBACK) { assert.equal(countryAt(...set[0].pos), set[0].answer); assert.ok(set[2].options.some((o) => o.id === set[2].answer)); } });
+test('puzzle numbering', () => { assert.equal(puzzleNumber('2026-12-05'), 1); assert.equal(puzzleNumber('2026-12-07'), 3); });
+test('public view hides answers', () => { const v = publicView({ day: 'd', number: 1, rounds: FALLBACK[0] }); assert.ok(!JSON.stringify(v).includes('"answer"')); });
+test('plane guess feedback', () => { const r = FALLBACK[0][0]; assert.equal(evaluate(r, 'DE', 1).status, 'win'); const m = evaluate(r, 'AU', 1); assert.equal(m.status, 'miss'); assert.ok(m.distanceKm > 10000); assert.ok(evaluate(r, 'FR', 3).reveal.answerName === 'Germany'); assert.ok(evaluate(r, 'ZZ', 1).error); });
+test('quake guess feedback', () => { const r = FALLBACK[0][1]; assert.equal(evaluate(r, 4.7, 1).status, 'win'); assert.equal(evaluate(r, 4.1, 1).status, 'near'); const m = evaluate(r, 7, 1); assert.equal(m.direction, 'lower'); assert.equal(m.status, 'miss'); });
+test('ship guess feedback', () => { const r = FALLBACK[0][2]; assert.equal(evaluate(r, 'FIHEL', 1).status, 'win'); const m = evaluate(r, 'DEKEL', 3); assert.ok(m.distanceKm > 500 && m.reveal.answerName === 'Helsinki'); });
+test('AIS destination parsing', () => { assert.equal(parseDestination('FI HEL'), 'FIHEL'); assert.equal(parseDestination('Tallinn'), 'EETLL'); assert.equal(parseDestination('HELSINKI>TALLINN'), 'FIHEL'); assert.equal(parseDestination('FOR ORDERS'), null); });
+test('share codes', () => { assert.match(shareCode(3, [1, 0, 2]), SHARE_RE); assert.equal(shareCode(3, [1, 0, 2]), '3-1x2'); assert.ok(!SHARE_RE.test('3-<script>')); });

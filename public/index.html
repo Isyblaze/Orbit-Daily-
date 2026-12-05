@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Orbit Daily — a daily game on live Earth data</title>
+<meta name="description" content="Three rounds a day, played on real live data: which country is this plane over, how strong was this quake, where is this ship heading?">
+<meta property="og:title" content="Orbit Daily"><meta property="og:description" content="A Wordle-style daily game on live planes, quakes and ships.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌍</text></svg>">
+<style>
+:root{--bg:#0b1020;--card:#141b34;--ink:#eef2ff;--mute:#93a0c6;--g:#2ecc71;--y:#f1c40f;--r:#e5484d;--acc:#7fd4ff;--land:#2a3a66;--sea:#0e1630;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:#eef2fb;--card:#fff;--ink:#101830;--mute:#56648c;--land:#b9c6e6;--sea:#dbe6fa;--acc:#0a6fb8;color-scheme:light}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:560px;margin:0 auto;padding:12px}header{display:flex;justify-content:space-between;align-items:center}h1{font-size:20px;margin:0}.sub{color:var(--mute);font-size:13px}
+.card{background:var(--card);border-radius:14px;padding:12px;margin-top:10px}svg{width:100%;height:auto;border-radius:10px;background:var(--sea);display:block}
+.land{fill:var(--land)}.hl-y{fill:var(--y);opacity:.8}.hl-g{fill:var(--g);opacity:.85}.dot{fill:var(--r);stroke:#fff;stroke-width:.5}.ring{fill:none;stroke:var(--r);stroke-width:.4;animation:p 1.6s infinite}@keyframes p{from{r:1.5;opacity:1}to{r:6;opacity:0}}
+.clues{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{background:var(--bg);border-radius:999px;padding:3px 10px;font-size:13px}.chip b{color:var(--acc)}
+.pips{display:flex;gap:6px;margin:6px 0}.pip{flex:1;height:8px;border-radius:4px;background:var(--bg)}.pip.win{background:var(--g)}.pip.near{background:var(--y)}.pip.miss{background:var(--r)}.pip.now{outline:2px solid var(--acc)}
+input,button{font:inherit;border-radius:10px;border:1px solid var(--mute);background:var(--bg);color:var(--ink);padding:10px}button{cursor:pointer;background:var(--acc);color:#04101f;border:0;font-weight:700}button:disabled{opacity:.5}
+.row{display:flex;gap:8px}.row input{flex:1;min-width:0}.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.opts button{background:var(--bg);color:var(--ink);border:1px solid var(--mute)}.opts button.used{opacity:.4}
+.fb{margin:6px 0;padding:6px 10px;border-radius:8px;background:var(--bg);font-size:14px}.fb.win{border-left:4px solid var(--g)}.fb.near{border-left:4px solid var(--y)}.fb.miss{border-left:4px solid var(--r)}
+input[type=range]{width:100%;padding:0}.big{font-size:28px;text-align:center;font-weight:800}small{color:var(--mute)}pre{white-space:pre-wrap;background:var(--bg);padding:10px;border-radius:10px}
+</style></head><body><main>
+<header><div><h1>🌍 Orbit Daily <span id="num" class="sub"></span></h1><div class="sub">Live planes · quakes · ships</div></div><div class="sub" id="streak"></div></header>
+<div id="app" class="card">Loading today's live puzzle…</div>
+<p class="sub">Data: adsb.lol, USGS, Digitraffic AIS, Natural Earth. Puzzle changes at 00:00 UTC. Code adapted from the MIT-licensed gods-eye-view project.</p>
+</main>
+<script>
+const $=(s)=>document.querySelector(s),app=$('#app'),EM={win:'🟩',near:'🟨',miss:'🟥'};
+let world,puz,S,regionHL=null;
+const KEY=(d)=>'orbit:'+d,load=(k)=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const esc=(s)=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const WIN={plane:[80,40],quake:[80,40],ship:[24,12]};
+function map(r,hl){const [w,h]=WIN[r.type],[lat,lon]=r.pos;let x=Math.max(-180,Math.min(180-w,lon-w/2)),y=Math.max(-90,Math.min(90-h,-lat-h/2));
+ const path=(c)=>c.p.map(p=>'M'+p.map(q=>q[0]+' '+-q[1]).join('L')+'Z').join('');
+ const hs=(hl||[]).map(([a,c])=>{const k=world.find(z=>z.a===a);return k?`<path class="${c}" d="${path(k)}"/>`:''}).join('');
+ return `<svg viewBox="${x} ${y} ${w} ${h}" aria-label="map"><path class="land" d="${world.map(path).join('')}"/>${hs}<circle class="ring" cx="${lon}" cy="${-lat}" r="2"/><circle class="dot" cx="${lon}" cy="${-lat}" r="${r.type==='ship'?.5:1.2}"/></svg>`}
+const chips=(r)=>{const c=r.clues,a=[];
+ if(r.type==='plane')a.push(['Callsign',c.callsign],['Type',c.aircraft],['Alt',c.altitudeFt.toLocaleString()+' ft'],['Speed',c.speedKt+' kt'],['Heading',c.headingDeg+'°']);
+ if(r.type==='quake')a.push(['Where',c.place],['Depth',c.depthKm+' km'],['Time',c.utc.slice(0,16).replace('T',' ')+' UTC']);
+ if(r.type==='ship')a.push(['Ship',c.name],['Speed',c.speedKn+' kn'],['Course',c.courseDeg+'°']);
+ return '<div class="clues">'+a.map(([k,v])=>`<span class="chip">${k} <b>${esc(v)}</b></span>`).join('')+'</div>'};
+const TITLE={plane:'✈️ Which country is this plane over?',quake:'🌋 How strong was this quake?',ship:'🚢 Where is this ship heading?'};
+function render(){
+ if(S.round>=3)return done();
+ const r=puz.rounds[S.round],st=S.rounds[S.round],tries=st.tries,fin=st.done;
+ const hl=tries.filter(t=>t.guessIso).map(t=>[t.guessIso,'hl-y']).concat(fin&&r.type==='plane'&&st.answer?[[st.answerIso,'hl-g']]:[]);
+ let ui='';
+ if(!fin){
+  if(r.type==='plane')ui=`<div class="row"><input id="g" list="cl" placeholder="Type a country" autocomplete="off"><button id="go">Guess</button></div><datalist id="cl">${world.map(c=>`<option value="${esc(c.n)}">`).join('')}</datalist>`;
+  if(r.type==='quake')ui=`<div class="big" id="mv">5.0</div><input id="g" type="range" min="2.5" max="8" step="0.1" value="5"><div class="row" style="margin-top:8px"><button id="go" style="flex:1">Guess magnitude</button></div>`;
+  if(r.type==='ship')ui='<div class="opts">'+r.options.map(o=>`<button data-id="${o.id}" class="${tries.some(t=>t.guess===o.id)?'used':''}" ${tries.some(t=>t.guess===o.id)?'disabled':''}>${esc(o.name)}</button>`).join('')+'</div>';
+ }else ui=`<div class="fb ${st.result}">${st.result==='win'?'Solved! ':'Answer: '}<b>${esc(st.answerName)}</b></div><button id="next" style="width:100%">${S.round<2?'Next round':'See results'}</button>`;
+ app.innerHTML=`<b>Round ${S.round+1}/3</b> — ${TITLE[r.type]}<div class="pips">${[0,1,2].map(i=>`<div class="pip ${tries[i]?tries[i].status:''} ${i===tries.length&&!fin?'now':''}"></div>`).join('')}</div>${map(r,hl)}${chips(r)}${tries.map(t=>`<div class="fb ${t.status}">${EM[t.status]} ${esc(t.label)}</div>`).join('')}${ui}<small>Source: ${esc(r.source)}</small>`;
+ if(fin){$('#next').onclick=()=>{S.round++;save(KEY(puz.day),S);render()};return}
+ const g=$('#g');if(r.type==='quake')g.oninput=()=>$('#mv').textContent=(+g.value).toFixed(1);
+ if(r.type==='ship')app.querySelectorAll('.opts button').forEach(b=>b.onclick=()=>submit(b.dataset.id,r.options.find(o=>o.id===b.dataset.id).name));
+ else{$('#go').onclick=()=>{let v=g.value;if(r.type==='plane'){const c=world.find(z=>z.n.toLowerCase()===v.trim().toLowerCase());if(!c)return g.focus();submit(c.a,c.n)}else submit(v,(+v).toFixed(1))};}
+}
+async function submit(guess,label){
+ const st=S.rounds[S.round],attempt=st.tries.length+1;
+ const res=await fetch('/api/guess',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({round:S.round,guess,attempt})}).then(r=>r.json()).catch(()=>({error:'network'}));
+ if(res.error)return alert('Could not score that guess: '+res.error);
+ const t={status:res.status,guess,guessIso:res.guessIso,label:label+(res.distanceKm!=null?` — ${res.distanceKm.toLocaleString()} km${res.arrow?' '+res.arrow:''}`:'')+(res.direction?` — actual is ${res.direction}`:'')};
+ st.tries.push(t);
+ if(res.reveal){st.done=true;st.result=res.status==='win'?'win':'miss';st.answer=res.reveal.answer;st.answerName=res.reveal.answerName;st.answerIso=puz.rounds[S.round].type==='plane'?res.reveal.answer:null;st.score=res.status==='win'?st.tries.length:0}
+ save(KEY(puz.day),S);render();
+}
+function streak(day){const h=load('orbit:history')||{};const d=new Date(day);let n=0;while(h[d.toISOString().slice(0,10)]){n++;d.setUTCDate(d.getUTCDate()-1)}return n}
+function done(){
+ const res=S.rounds.map(r=>r.score||0),code=`${puz.number}-${res.map(x=>x||'x').join('')}`,total=res.reduce((a,x)=>a+(x?4-x:0),0);
+ const h=load('orbit:history')||{};h[puz.day]=total;save('orbit:history',h);$('#streak').textContent='🔥 '+streak(puz.day);
+ const grid=S.rounds.map((r,i)=>['✈️','🌋','🚢'][i]+' '+[0,1,2].map(k=>r.tries[k]?EM[r.tries[k].status]:'⬛').join('')).join('\n');
+ const text=`Orbit Daily #${puz.number} — ${total}/9\n${grid}\n${location.origin}/s/${code}`;
+ app.innerHTML=`<div class="big">${total}/9</div><pre id="t">${esc(text)}</pre><button id="sh" style="width:100%">Share score</button><p class="sub">New live puzzle at 00:00 UTC.</p>`;
+ $('#sh').onclick=async()=>{try{if(navigator.share)await navigator.share({text});else{await navigator.clipboard.writeText(text);$('#sh').textContent='Copied!'}}catch{}};
+}
+(async()=>{try{
+ [world,puz]=await Promise.all([fetch('/world.json').then(r=>r.json()),fetch('/api/puzzle').then(r=>r.json())]);
+ $('#num').textContent='#'+puz.number;S=load(KEY(puz.day))||{round:0,rounds:[{tries:[]},{tries:[]},{tries:[]}]};$('#streak').textContent='🔥 '+streak(new Date(Date.parse(puz.day)-864e5).toISOString().slice(0,10));render();
+}catch(e){app.textContent='Could not load today\'s puzzle. Please refresh.'}})();
+</script></body></html>

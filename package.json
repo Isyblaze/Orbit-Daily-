@@ -1,0 +1,16 @@
+{
+  "name": "orbit-daily",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Orbit Daily: a Wordle-style daily game on live Earth data (planes, quakes, ships). Game jam entry.",
+  "license": "MIT",
+  "scripts": {
+    "world": "node scripts/build-world.mjs",
+    "test": "node --test",
+    "build": "node scripts/build.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": { "wrangler": "^4.45.0" }
+}
